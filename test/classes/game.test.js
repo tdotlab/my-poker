@@ -1,12 +1,6 @@
 const Game = require('../../src/classes/game.js');
+const Card = require('../../src/classes/card.js');
 const events = require('events');
-
-function removeCardsFromDeck(game, cards) {
-  const usedCards = new Set(cards.map((card) => `${card.value}:${card.suit}`));
-  game.deck.cards = game.deck.cards.filter(
-    (card) => !usedCards.has(`${card.value}:${card.suit}`)
-  );
-}
 
 test('Test call until fold then check', () => {
   const game = new Game('best-game', '1');
@@ -544,12 +538,10 @@ test('Test all-in 3 players low credits win', () => {
   expect(game.call(currentPlayer.socket)).toBe(true);
   expect(game.roundNum).toBe(1);
   expect(game.roundData.bets.length).toBe(1);
+  currentPlayer = game.players.filter((p) => p.status === 'Their Turn')[0];
+  expect(game.check(currentPlayer.socket)).toBe(true);
 
   // Flop
-  currentPlayer = game.players.filter((p) => p.status === 'Their Turn')[0];
-  game.check(currentPlayer.socket);
-  currentPlayer = game.players.filter((p) => p.status === 'Their Turn')[0];
-  game.check(currentPlayer.socket);
   expect(game.roundNum).toBe(1);
   expect(game.roundData.bets.length).toBe(2);
 
@@ -559,9 +551,9 @@ test('Test all-in 3 players low credits win', () => {
   game.community[1].suit = '♣';
   game.community[2].value = 'K';
   game.community[2].suit = '♣';
-  removeCardsFromDeck(game, p1.cards.concat(p2.cards, p3.cards, game.community));
+  // Leave two blanks for the turn and river.
+  game.deck.cards = [new Card(2, '♦'), new Card(3, '♦')];
 
-  // Turn
   currentPlayer = game.players.filter((p) => p.status === 'Their Turn')[0];
   expect(currentPlayer.money).toBe(90);
   expect(game.bet(currentPlayer.socket, currentPlayer.money)).toBe(true);
@@ -576,9 +568,9 @@ test('Test all-in 3 players low credits win', () => {
   expect(currentPlayer.money).toBe(90);
   expect(game.call(currentPlayer.socket)).toBe(true);
 
-  // Winner has to be p3 with 4 as
-  expect(p1.money).toBe(50);
-  expect(p2.money).toBe(50);
+  // Winner has to be p3 with 4 as; p2 beats p1 for the chips p3 could not match
+  expect(p1.money).toBe(0);
+  expect(p2.money).toBe(100);
   expect(p3.money).toBe(150);
 
   expect(game.players.reduce((a, c) => a + c.money, 0)).toBe(250);
@@ -647,12 +639,10 @@ test('Test all-in 3 players high credits win', () => {
   expect(game.call(currentPlayer.socket)).toBe(true);
   expect(game.roundNum).toBe(1);
   expect(game.roundData.bets.length).toBe(1);
+  currentPlayer = game.players.filter((p) => p.status === 'Their Turn')[0];
+  expect(game.check(currentPlayer.socket)).toBe(true);
 
   // Flop
-  currentPlayer = game.players.filter((p) => p.status === 'Their Turn')[0];
-  game.check(currentPlayer.socket);
-  currentPlayer = game.players.filter((p) => p.status === 'Their Turn')[0];
-  game.check(currentPlayer.socket);
   expect(game.roundNum).toBe(1);
   expect(game.roundData.bets.length).toBe(2);
 
@@ -662,9 +652,9 @@ test('Test all-in 3 players high credits win', () => {
   game.community[1].suit = '♣';
   game.community[2].value = 'K';
   game.community[2].suit = '♣';
-  removeCardsFromDeck(game, p1.cards.concat(p2.cards, p3.cards, game.community));
+  // Leave two blanks for the turn and river.
+  game.deck.cards = [new Card(2, '♦'), new Card(3, '♦')];
 
-  // Turn
   currentPlayer = game.players.filter((p) => p.status === 'Their Turn')[0];
   expect(currentPlayer.money).toBe(90);
   expect(game.bet(currentPlayer.socket, currentPlayer.money)).toBe(true);
@@ -834,7 +824,7 @@ test('Test all fold', () => {
 
 test('Test _distributeMoney', () => {
   const game = new Game('best-game', '1');
-  const pot = 100;
+  const folded = Array.from({ length: 5 }, () => ({ live: false, invested: 20, handStrength: -1, result: 0 }));
   const players = [
     { live: true, invested: 20, handStrength: 100, result: 0 },
     { live: true, invested: 50, handStrength: 200, result: 0 },
@@ -843,7 +833,7 @@ test('Test _distributeMoney', () => {
     { live: true, invested: 1000, handStrength: 0, result: 0 },
   ];
 
-  game.calculateMoney(pot, players);
+  game.calculateMoney(players.concat(folded));
 
   expect(players[0].result).toBe(0);
   expect(players[1].result).toBe(320);
@@ -914,8 +904,11 @@ test('Test infinite loop issue', () => {
 
   for (const [index, pl] of Object.entries(playersData)) {
     const p = players[Number(index)];
-    p.cards = [...pl.cards];
+    p.cards = pl.cards.map((card) => new Card(card.value, card.suit));
   }
+
+  const dealt = players.flatMap((p) => p.cards.map((card) => `${card.value}${card.suit}`));
+  game.deck.cards = game.deck.cards.filter((card) => !dealt.includes(`${card.value}${card.suit}`));
 
   expect(game.roundNum).toBe(1);
   expect(game.roundData.bets.length).toBeGreaterThan(0);
@@ -926,6 +919,7 @@ test('Test infinite loop issue', () => {
   currentPlayer = game.players.filter((p) => p.status === 'Their Turn')[0];
   expect(game.call(currentPlayer.socket)).toBe(true);
 
-  currentPlayer = game.players.filter((p) => p.status === 'Their Turn')[0];
-  expect(game.call(currentPlayer.socket)).toBe(true); // This call made an infinite loop
+  // Both blinds are all-in, so that call ends the hand.
+  expect(game.roundInProgress).toBe(false);
+  expect(players.reduce((total, p) => total + p.money, 0)).toBe(15);
 });

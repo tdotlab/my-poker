@@ -112,7 +112,7 @@ const createBotSocket = (game, player, options = {}) => {
     isUnopenedPreflop(round) {
       return (
         game.roundData.bets.length === 1 &&
-        !game.bigBlindWent &&
+        !game.actionHistory.some((entry) => !entry.action.startsWith('post_')) &&
         Number(round.topBet || 0) <= game.bigBlind
       );
     },
@@ -127,7 +127,7 @@ const createBotSocket = (game, player, options = {}) => {
       // A fresh solo hand should never end before the human sees their cards and
       // gets an action. Preserve that friendly rule even when AI is enabled.
       if (this.isUnopenedPreflop(round) && moves.call !== 'no') {
-        game.call(this);
+        this.play('call');
         return;
       }
 
@@ -138,11 +138,14 @@ const createBotSocket = (game, player, options = {}) => {
       }
     },
 
+    play(move, amount) {
+      return game.makeMove(this, move, amount);
+    },
+
     legalActions(round) {
       const moves = game.getPossibleMoves(this);
       const myBet = Number(round.myBet || 0);
       const topBet = Number(round.topBet || 0);
-      const maxTo = Number(round.myMoney || 0) + myBet;
       const actions = [];
 
       if (moves.fold === 'yes') actions.push({ action: 'fold' });
@@ -153,16 +156,15 @@ const createBotSocket = (game, player, options = {}) => {
           cost: Math.min(Number(round.myMoney || 0), Math.max(0, topBet - myBet)),
         });
       }
-      if (moves.bet === 'yes' && maxTo >= game.bigBlind) {
-        actions.push({ action: 'bet', min_to: game.bigBlind, max_to: maxTo });
+      if (moves.bet === 'yes') {
+        actions.push({ action: 'bet', min_to: moves.minTo, max_to: moves.maxTo });
       }
-      if (moves.raise === 'yes' && maxTo > topBet) {
-        const normalMinimum = topBet + game.bigBlind;
+      if (moves.raise === 'yes') {
         actions.push({
           action: 'raise',
-          min_to: Math.min(normalMinimum, maxTo),
-          max_to: maxTo,
-          all_in_below_normal_minimum: maxTo < normalMinimum,
+          min_to: moves.minTo,
+          max_to: moves.maxTo,
+          all_in_below_normal_minimum: moves.maxTo < topBet + game.minRaise,
         });
       }
       return actions;
@@ -222,7 +224,14 @@ const createBotSocket = (game, player, options = {}) => {
         currentRound.stage === street &&
         currentRound.myStatus === 'Their Turn';
 
-      if (!stillCurrent) return;
+      if (!stillCurrent) {
+        // The hand moved on while the reply was in flight. If it is already our
+        // turn again, scheduleMove() was skipped then, so start it now.
+        if (currentRound && currentRound.roundInProgress && currentRound.myStatus === 'Their Turn') {
+          this.scheduleMove();
+        }
+        return;
+      }
 
       if (result.ok && this.applyAIDecision(result.decision, currentRound)) {
         const usage = result.usage || {};
@@ -242,15 +251,11 @@ const createBotSocket = (game, player, options = {}) => {
       const choice = legal.find((entry) => entry.action === decision.action);
       if (!choice) return false;
 
-      if (choice.action === 'fold') return game.fold(this) === true;
-      if (choice.action === 'check') return game.check(this) === true;
-      if (choice.action === 'call') return game.call(this) === true;
+      if (['fold', 'check', 'call'].includes(choice.action)) return this.play(choice.action);
 
       if (!Number.isFinite(decision.amount)) return false;
       const amount = Math.max(choice.min_to, Math.min(choice.max_to, Math.round(decision.amount)));
-      if (choice.action === 'bet') return game.bet(this, amount) === true;
-      if (choice.action === 'raise') return game.raise(this, amount) === true;
-      return false;
+      return this.play(choice.action, amount);
     },
 
     rememberHand(eventName, payload) {
@@ -288,7 +293,7 @@ const createBotSocket = (game, player, options = {}) => {
       const moves = game.getPossibleMoves(this);
       const strength = handStrength(this.cards, game.community);
       const facingBet = Number(round.topBet || 0) > Number(round.myBet || 0);
-      const totalAvailable = Number(round.myMoney || 0) + Number(round.myBet || 0);
+      const legalAmount = (amount) => Math.max(moves.minTo, Math.min(moves.maxTo, Math.round(amount)));
       const currentPot = Math.max(Number(round.pot || game.getCurrentPot() || 0), game.bigBlind * 2);
 
       if (moves.check === 'yes') {
@@ -299,13 +304,9 @@ const createBotSocket = (game, player, options = {}) => {
         else if (strength >= 0.34) betChance = 0.22;
 
         if (moves.bet === 'yes' && Math.random() < betChance) {
-          const target = Math.min(
-            totalAvailable,
-            Math.max(game.bigBlind, Math.round(currentPot * random(0.45, 0.85)))
-          );
-          if (target >= game.bigBlind && game.bet(this, target)) return;
+          if (this.play('bet', legalAmount(currentPot * random(0.45, 0.85)))) return;
         }
-        game.check(this);
+        this.play('check');
         return;
       }
 
@@ -322,12 +323,7 @@ const createBotSocket = (game, player, options = {}) => {
         else if (strength >= 0.46) valueRaiseChance = 0.18;
 
         if (moves.raise === 'yes' && valueRaiseChance > 0 && Math.random() < valueRaiseChance) {
-          const minimum = Number(round.topBet || 0) + game.bigBlind;
-          const target = Math.min(
-            totalAvailable,
-            Math.max(minimum, Math.round(Number(round.topBet || 0) + currentPot * random(0.5, 0.9)))
-          );
-          if (target > Number(round.topBet || 0) && game.raise(this, target)) return;
+          if (this.play('raise', legalAmount(Number(round.topBet || 0) + currentPot * random(0.5, 0.9)))) return;
         }
 
         // Small bets get defended; expensive late-street bets can still fold
@@ -357,33 +353,18 @@ const createBotSocket = (game, player, options = {}) => {
           Math.random() < 0.04;
 
         if (moves.raise === 'yes' && canMakeFunBluff) {
-          const minimum = Number(round.topBet || 0) + game.bigBlind;
-          const target = Math.min(
-            totalAvailable,
-            Math.max(minimum, Math.round(Number(round.topBet || 0) + currentPot * random(0.4, 0.7)))
-          );
-          if (target > Number(round.topBet || 0) && game.raise(this, target)) return;
+          if (this.play('raise', legalAmount(Number(round.topBet || 0) + currentPot * random(0.4, 0.7)))) return;
         }
 
         if (moves.call !== 'no' && canMakeThinCall) {
-          game.call(this);
+          this.play('call');
         } else {
-          game.fold(this);
+          this.play('fold');
         }
         return;
       }
 
-      if (moves.bet === 'yes' && totalAvailable >= game.bigBlind) {
-        const target = Math.min(
-          totalAvailable,
-          Math.max(game.bigBlind, Math.round(currentPot * random(0.45, 0.85)))
-        );
-        if (game.bet(this, target)) return;
-      }
-
-      if (moves.check === 'yes') game.check(this);
-      else if (moves.call !== 'no') game.call(this);
-      else game.fold(this);
+      this.play('fold');
     },
   };
 

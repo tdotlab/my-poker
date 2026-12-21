@@ -92,7 +92,7 @@ Optional Demon-provider variables:
 - `DEEPSEEK_TIMEOUT_MS`
 - `DEEPSEEK_MAX_TOKENS`
 
-At this snapshot, paid Demon AI is deliberately disabled unless `DEMON_AI_ENABLED=true` **and** `DEEPSEEK_API_KEY` exists. This is a material detail: `README.md` still loosely says DeepSeek runs when the API key is configured, but the code now requires the explicit feature flag. Update that sentence when next touching documentation.
+At this snapshot, paid Demon AI is deliberately disabled unless `DEMON_AI_ENABLED=true` **and** `DEEPSEEK_API_KEY` exists.
 
 The DeepSeek configuration was linked through a Render environment group named `DemonDeepSeek`. Earlier it existed but was not linked to the service, which caused considerable diagnostic fog. Verify the group remains linked before blaming code.
 
@@ -158,8 +158,8 @@ The latest GitHub code includes regression coverage for game flow, solo behavior
 - Free Render cold starts.
 - Active rooms are ephemeral and disappear on process restart.
 - No matchmaking, spectators, tournaments, chat, moderation, or real-money features.
-- Heads-up only.
-- Background/mobile lifecycle handling has occasionally left controls grey until refresh. This was consciously deprioritized after the main turn-lock bug was fixed. Diagnose before rewriting; browser suspension and Socket.IO reconnection can mimic a game-state bug.
+- Tables seat two to nine. Solo play is heads-up.
+- Background/mobile lifecycle handling has occasionally left controls grey until refresh. The cause was a dropped connection: the server gives up the seat, but the page kept showing the table. A reconnecting page now returns to the front page with the room code filled in. Holding a seat through a drop would need session tokens.
 - DeepSeek is optional, paid, and off by default.
 - Saved progress is intentionally small: summary counts and recent hands, not a full poker analytics product.
 - The repository retains its inherited MIT license.
@@ -195,9 +195,7 @@ Do not begin with more architecture. Begin with a live smoke test of the latest 
 
 The next meaningful maintenance items are:
 
-- Correct the README sentence about `DEMON_AI_ENABLED`.
 - Confirm current Render production commit is `7ebb7a5` or newer.
-- Test mobile background/reconnect behavior with a reproducible sequence before changing it.
 - Replace any Euchre `Coming soon` destination once Proxy Euchre is deployed.
 - Add server-state persistence only if real usage proves ephemeral rooms are a problem.
 
