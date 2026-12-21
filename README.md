@@ -14,7 +14,7 @@ Play the live version at **https://proxypoker.lol/**.
 - Run blinds, betting rounds, community cards, showdowns, payouts, and button rotation on the server.
 - Use a responsive interface that works on phones and desktop browsers.
 
-There is no real-money wagering. Solo Demon always runs locally. At a hosted table, when `DEMON_AI_ENABLED=true` and `DEEPSEEK_API_KEY` are both set, Demon uses DeepSeek V4 Flash with low reasoning effort for each decision. It receives only the current poker state—not private opponent cards—and remembers a short summary of the five most recent hands in that table. Invalid, stale, failed, or slow AI replies automatically fall back to the built-in server-side bot.
+There is no real-money wagering. Solo Demon always runs locally. At a hosted table, when `DEMON_AI_ENABLED=true` and `DEEPSEEK_API_KEY` are both set, Demon uses DeepSeek Flash with low reasoning effort for each decision. It receives only the current poker state—not private opponent cards—and remembers a short summary of the five most recent hands in that table. Invalid, stale, failed, or slow AI replies automatically fall back to the built-in server-side bot.
 
 Tutorial progress and simple solo stats are always stored locally in the browser. When Supabase is configured, signed-in players also receive server-backed history that syncs between devices. Guest play does not require Supabase and does not transmit account data.
 
@@ -36,7 +36,7 @@ DEMON_AI_ENABLED=true
 DEEPSEEK_API_KEY=your_key_here
 ```
 
-Optional overrides are `DEEPSEEK_MODEL` (default: `deepseek-v4-flash`) and `DEEPSEEK_TIMEOUT_MS` (default: `15000`). Never place the API key in client-side code.
+Optional overrides are `DEEPSEEK_MODEL` (default: `deepseek-flash`) and `DEEPSEEK_TIMEOUT_MS` (default: `15000`). Never place the API key in client-side code.
 
 Supabase accounts are also optional. To enable them, follow [`docs/SUPABASE_SETUP.md`](docs/SUPABASE_SETUP.md). The application needs only these public Render environment variables:
 
