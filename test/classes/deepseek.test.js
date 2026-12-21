@@ -33,11 +33,11 @@ test('returns not-configured without making a request', async () => {
   expect(fetchImpl).not.toHaveBeenCalled();
 });
 
-test('requests JSON from DeepSeek V4 Flash with low thinking', async () => {
+test('requests JSON from DeepSeek with low thinking', async () => {
   const fetchImpl = jest.fn().mockResolvedValue({
     ok: true,
     json: async () => ({
-      model: 'deepseek-v4-flash',
+      model: 'deepseek-flash',
       choices: [{ message: { content: '{"action":"call","amount":null,"intent":"bluff catch"}' } }],
       usage: { prompt_tokens: 120, completion_tokens: 24 },
     }),
@@ -54,7 +54,7 @@ test('requests JSON from DeepSeek V4 Flash with low thinking', async () => {
 
   const request = fetchImpl.mock.calls[0][1];
   const body = JSON.parse(request.body);
-  expect(body.model).toBe('deepseek-v4-flash');
+  expect(body.model).toBe('deepseek-flash');
   expect(body.thinking).toEqual({ type: 'enabled' });
   expect(body.reasoning_effort).toBe('low');
   expect(body.response_format).toEqual({ type: 'json_object' });

@@ -44,8 +44,27 @@ app.use('/', express.static(__dirname + '/client'));
 
 let rooms = [];
 
-const validUsername = (username) =>
-  typeof username === 'string' && username.trim() !== '' && username.length <= 12;
+// One 52-card deck is shared by the whole table.
+const MAX_PLAYERS = 9;
+
+// Winners are sent as a comma-separated list, so a name cannot hold a comma.
+const cleanUsername = (username) => {
+  const name = typeof username === 'string' ? username.trim() : '';
+  return name.length > 0 && name.length <= 12 && !/[,\p{C}]/u.test(name) ? name : null;
+};
+
+const findSeatedGame = (socket) =>
+  rooms.find((room) => room.players.some((player) => player.socket.id === socket.id));
+
+// A connection holds one seat. Taking another gives up the first.
+const leaveTable = (socket) => {
+  const game = findSeatedGame(socket);
+  if (!game) return;
+  game.disconnectPlayer(game.findPlayer(socket.id));
+  if (game.players.every((player) => player.isBot || player.left)) {
+    rooms = rooms.filter((room) => room !== game);
+  }
+};
 
 const newRoomCode = () => createUniqueRoomCode((code) => rooms.some((room) => room.getCode() === code));
 const joinRateLimiter = new JoinRateLimiter();
@@ -53,79 +72,67 @@ const joinRateLimiter = new JoinRateLimiter();
 io.on('connection', (socket) => {
   console.log('new connection ', socket.id);
   socket.on('host', (data) => {
-    if (!data || !validUsername(data.username)) {
+    const username = cleanUsername(data && data.username);
+    if (!username) {
       socket.emit('hostRoom', { ok: false, reason: 'invalid-name' });
-    } else {
-      const code = newRoomCode();
-      const game = new Game(code, data.username);
-      rooms.push(game);
-      game.addPlayer(data.username, socket);
-      game.emitPlayers('hostRoom', {
-        ok: true,
-        code: code,
-        host: data.username,
-        players: game.getPlayersArray(),
-        username: data.username,
-      });
+      return;
     }
+    leaveTable(socket);
+    const code = newRoomCode();
+    const game = new Game(code, username);
+    rooms.push(game);
+    game.addPlayer(username, socket);
+    game.emitPlayers('hostRoom', {
+      ok: true,
+      code: code,
+      host: username,
+      players: game.getPlayersArray(),
+      username: username,
+    });
   });
 
   socket.on('join', (data) => {
-    const game = data && rooms.find((r) => r.getCode() === data.code);
+    const reject = (reason, details) => socket.emit('joinRoom', { ok: false, reason, ...details });
     const rate = joinRateLimiter.allow(socket.id);
-    if (!rate.allowed) {
-      socket.emit('joinRoom', { ok: false, reason: 'rate-limited', retryAfterMs: rate.retryAfterMs });
-      return;
-    }
-    if (!data || !validUsername(data.username)) {
-      socket.emit('joinRoom', { ok: false, reason: 'invalid-name' });
-      return;
-    }
-    if (!game) {
-      socket.emit('joinRoom', { ok: false, reason: 'room-not-found' });
-      return;
-    }
-    if (game.roundInProgress) {
-      socket.emit('joinRoom', { ok: false, reason: 'game-started' });
-      return;
-    }
+    if (!rate.allowed) return reject('rate-limited', { retryAfterMs: rate.retryAfterMs });
+
+    const username = cleanUsername(data && data.username);
+    if (!username) return reject('invalid-name');
+    const game = rooms.find((r) => r.getCode() === data.code);
+    if (!game) return reject('room-not-found');
+    if (game === findSeatedGame(socket)) return reject('already-seated');
+    if (game.roundInProgress) return reject('game-started');
+    if (game.getNumPlayers() >= MAX_PLAYERS) return reject('room-full');
     const existingNames = game.getPlayersArray();
-    const acceptedName = availableGuestName(data.username, existingNames);
-    if (existingNames.includes(data.username) && !acceptedName) {
-      socket.emit('joinRoom', { ok: false, reason: 'name-taken' });
-      return;
-    }
-    const playerName = acceptedName || data.username;
+    const playerName = availableGuestName(username, existingNames) || username;
+    if (existingNames.includes(playerName)) return reject('name-taken');
+
+    leaveTable(socket);
     game.addPlayer(playerName, socket);
-    socket.emit('joinRoom', {
-      ok: true,
+    const lobby = {
       host: game.getHostName(),
       players: game.getPlayersArray(),
-      username: playerName,
-    });
-    game.emitPlayers('joinRoomUpdate', {
-      host: game.getHostName(),
-      players: game.getPlayersArray(),
-      code: data.code,
-    });
-    game.emitPlayers('hostRoomUpdate', {
-      code: data.code,
-      players: game.getPlayersArray(),
-    });
+      code: game.getCode(),
+    };
+    socket.emit('joinRoom', { ok: true, ...lobby, username: playerName });
+    game.emitPlayers('joinRoomUpdate', lobby);
+    game.emitPlayers('hostRoomUpdate', lobby);
   });
 
   socket.on('solo', (data) => {
-    if (!data || !validUsername(data.username)) {
+    const username = cleanUsername(data && data.username);
+    if (!username) {
       socket.emit('soloRoom', undefined);
       return;
     }
 
-    const username = data.username.trim();
+    leaveTable(socket);
     const game = new Game(newRoomCode(), username);
     game.addPlayer(username, socket);
     // Solo play is intentionally self-contained. The rule-based Demon is
     // immediate and works whether or not an AI provider is configured.
-    game.addBot(username.toLowerCase() === 'computer' ? 'CPU' : 'Demon', {
+    // Seats are told apart by name, so the bot steps aside for a human Demon.
+    game.addBot(username === 'Demon' ? 'CPU' : 'Demon', {
       allowRemoteAI: false,
     });
     rooms.push(game);
@@ -136,15 +143,22 @@ io.on('connection', (socket) => {
   });
 
   socket.on('startGame', (data) => {
-    const game = data && rooms.find((r) => r.getCode() == data.code);
-    if (game == undefined) {
+    const game = data && rooms.find((r) => r.getCode() === data.code);
+    if (!game) {
       socket.emit('gameBegin', undefined);
-    } else if (game.roundInProgress || game.getNumPlayers() < 2) {
       return;
-    } else {
-      game.emitPlayers('gameBegin', { code: data.code });
-      game.startGame();
     }
+    const player = game.findPlayer(socket.id);
+    if (
+      player.socket.id !== socket.id ||
+      player.getUsername() !== game.getHostName() ||
+      game.roundInProgress ||
+      game.getNumPlayers() < 2
+    ) {
+      return;
+    }
+    game.emitPlayers('gameBegin', { code: game.getCode() });
+    game.startGame();
   });
 
   socket.on('addDemon', (data) => {
@@ -155,6 +169,7 @@ io.on('connection', (socket) => {
       !player ||
       player.getUsername() !== game.getHostName() ||
       game.roundInProgress ||
+      game.getNumPlayers() >= MAX_PLAYERS ||
       game.players.some((candidate) => candidate.isBot) ||
       game.getPlayersArray().includes('Demon')
     ) {
@@ -164,90 +179,47 @@ io.on('connection', (socket) => {
 
     game.addBot('Demon');
     game.emitPlayers('demonAdded', { ok: true });
-    game.emitPlayers('joinRoomUpdate', {
+    const lobby = {
+      host: game.getHostName(),
       players: game.getPlayersArray(),
       code: game.getCode(),
-    });
-    game.emitPlayers('hostRoomUpdate', { players: game.getPlayersArray() });
+    };
+    game.emitPlayers('joinRoomUpdate', lobby);
+    game.emitPlayers('hostRoomUpdate', lobby);
   });
 
   socket.on('evaluatePossibleMoves', () => {
-    const game = rooms.find(
-      (r) => r.findPlayer(socket.id).socket.id === socket.id
-    );
-    if (game != undefined && game.roundInProgress) {
-      const possibleMoves = game.getPossibleMoves(socket);
-      socket.emit('displayPossibleMoves', possibleMoves);
-    }
-  });
-
-  socket.on('raiseModalData', () => {
-    const game = rooms.find(
-      (r) => r.findPlayer(socket.id).socket.id === socket.id
-    );
-    if (game != undefined) {
-      socket.emit('updateRaiseModal', {
-        topBet: game.getCurrentTopBet(),
-        usernameMoney:
-          game.getPlayerBetInStage(game.findPlayer(socket.id)) +
-          game.findPlayer(socket.id).getMoney(),
-      });
+    const game = findSeatedGame(socket);
+    if (game && game.roundInProgress) {
+      socket.emit('displayPossibleMoves', game.getPossibleMoves(socket));
     }
   });
 
   socket.on('startNextRound', () => {
-    const game = rooms.find(
-      (r) => r.findPlayer(socket.id).socket.id === socket.id
-    );
-    if (game != undefined) {
-      if (game.roundInProgress === false) {
-        game.startNewRound();
-      }
+    const game = findSeatedGame(socket);
+    if (game && game.roundNum > 0 && !game.roundInProgress && game.getNumPlayers() >= 2) {
+      game.startNewRound();
     }
   });
 
-  // precondition: user must be able to make the move in the first place.
   socket.on('moveMade', (data) => {
-    if (!data || typeof data.move !== 'string') return;
-
-    // worst case complexity O(num_rooms * num_players_in_room)
-    const game = rooms.find(
-      (r) => r.findPlayer(socket.id).socket.id === socket.id
-    );
-
-    if (game != undefined) {
-      const player = game.findPlayer(socket.id);
-      if (player.socket.id !== socket.id || player.getStatus() !== 'Their Turn') {
-        return;
-      }
-      if (data.move == 'fold') {
-        game.fold(socket);
-      } else if (data.move == 'check') {
-        game.check(socket);
-      } else if (data.move == 'bet') {
-        game.bet(socket, data.bet);
-      } else if (data.move == 'call') {
-        game.call(socket);
-      } else if (data.move == 'raise') {
-        game.raise(socket, data.bet);
-      }
-    } else {
-      console.log("ERROR: can't find game!!!");
+    const game = findSeatedGame(socket);
+    if (!data || !game || game.makeMove(socket, data.move, data.bet)) return;
+    // The client locks its buttons once it has sent a move, so a refused one has
+    // to hand the choice back.
+    if (game.roundInProgress && game.findPlayer(socket.id).getStatus() === 'Their Turn') {
+      socket.emit('displayPossibleMoves', game.getPossibleMoves(socket));
     }
   });
 
   socket.on('disconnect', () => {
-    const game = rooms.find(
-      (r) => r.findPlayer(socket.id).socket.id === socket.id
-    );
-    if (game != undefined) {
-      const player = game.findPlayer(socket.id);
-      game.disconnectPlayer(player);
-      if (game.players.length == 0 || game.players.every((p) => p.isBot)) {
-        rooms = rooms.filter((a) => a !== game);
-      }
-    }
+    joinRateLimiter.forget(socket.id);
+    leaveTable(socket);
   });
 });
 
-server.listen(PORT, () => console.log(`hosting on port ${PORT}`));
+if (require.main === module) {
+  server.listen(PORT, () => console.log(`hosting on port ${PORT}`));
+}
+
+module.exports = { server, io };

@@ -1,7 +1,11 @@
+const { randomInt } = require('crypto');
+
 const ROOM_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const ROOM_CODE_LENGTH = 6;
 
-const createRoomCode = (random = Math.random) => {
+const secureRandom = () => randomInt(2 ** 32) / 2 ** 32;
+
+const createRoomCode = (random = secureRandom) => {
   let code = '';
   for (let index = 0; index < ROOM_CODE_LENGTH; index += 1) {
     code += ROOM_ALPHABET[Math.floor(random() * ROOM_ALPHABET.length)];
@@ -9,7 +13,7 @@ const createRoomCode = (random = Math.random) => {
   return code;
 };
 
-const createUniqueRoomCode = (hasCode, random = Math.random) => {
+const createUniqueRoomCode = (hasCode, random = secureRandom) => {
   let code;
   do {
     code = createRoomCode(random);
@@ -46,6 +50,10 @@ class JoinRateLimiter {
     recent.push(now);
     this.attempts.set(key, recent);
     return { allowed: true, retryAfterMs: 0 };
+  }
+
+  forget(key) {
+    this.attempts.delete(key);
   }
 }
 

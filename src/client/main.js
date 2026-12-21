@@ -12,10 +12,10 @@
     myCards: [],
     round: null,
     possibleMoves: null,
-    raiseData: null,
     reveal: null,
     endHand: null,
     handRecorded: false,
+    seatLost: false,
     tutorial: null,
     accountManager: null,
     accountSession: null,
@@ -668,9 +668,12 @@
     const username = player.username;
     const isSelf = username === state.me;
     const final = finalPlayer(username);
-    const status = final && final.folded ? 'Fold' : (isSelf && state.round ? state.round.myStatus : player.status);
+    const liveStatus = isSelf && state.round ? state.round.myStatus : player.status;
+    // Once the hand is over nobody is to act: show folds and the hands shown down.
+    const status = !final ? liveStatus : final.folded || final.text === 'Fold' ? 'Fold' : final.hand || '';
     const folded = status === 'Fold';
     const active = status === 'Their Turn';
+    const statusLabel = active && isSelf ? 'Your turn' : status || 'At the table';
     const cards = final && Array.isArray(final.cards)
       ? final.cards.map((card) => cardMarkup(card, false, false)).join('')
       : isSelf && state.myCards.length
@@ -687,7 +690,7 @@
     return `<article class="${classes.join(' ')}" data-seat-position="${seatPosition}" data-player-role="${isSelf ? 'self' : 'opponent'}">
       <div class="seat-index" aria-hidden="true">SEAT ${String(seatNumber).padStart(2, '0')}</div>
       <div class="player-head">
-        <div><div class="player-name">${escapeHtml(username)}${isSelf ? ' <span class="badge badge-you">YOU</span>' : ''}</div><div class="player-status">${escapeHtml(status || 'At the table')}</div></div>
+        <div><div class="player-name">${escapeHtml(username)}${isSelf ? ' <span class="badge badge-you">YOU</span>' : ''}</div><div class="player-status">${escapeHtml(statusLabel)}</div></div>
         <div class="player-stack"><strong>$${escapeHtml(money)}</strong><br />stack</div>
       </div>
       <div class="player-badges">${blind ? `<span class="badge ${blind === 'Big Blind' ? 'badge-big' : 'badge-small'}">${escapeHtml(blind === 'Big Blind' ? 'BB' : 'SB')}</span>` : ''}</div>
@@ -707,6 +710,19 @@
     const seats = opponents.map((player, index) => ({ player, position: opponentPositions[index], number: index + 1 }));
     if (self) seats.push({ player: self, position: 'south', number: opponents.length + 1 });
     return seats;
+  };
+
+  // Nobody else is left at a hosted table, so no hand can be dealt.
+  const aloneAtTable = () => state.mode !== 'solo' && state.lobbyPlayers.length < 2;
+
+  const updateLobby = (data) => {
+    if (!data) return;
+    state.roomCode = String(data.code || state.roomCode);
+    state.lobbyPlayers = data.players || state.lobbyPlayers;
+    state.hostName = data.host || state.hostName;
+    state.isHost = state.hostName === state.me;
+    renderLobby();
+    if (!$('gameScreen').classList.contains('hidden')) renderControls();
   };
 
   const renderLobby = () => {
@@ -743,6 +759,10 @@
       show($('callButton'), false);
       show($('betControl'), false);
       show($('nextHandButton'), true);
+      $('nextHandButton').disabled = aloneAtTable();
+      $('nextHandButton').textContent = aloneAtTable()
+        ? `Everyone else left · share code ${state.roomCode}`
+        : 'Deal next hand →';
       return;
     }
     if (!canAct) return;
@@ -762,14 +782,9 @@
     }
 
     if (betAvailable) {
-      const totalAvailable = Number.isFinite(Number(state.raiseData && state.raiseData.usernameMoney))
-        && state.raiseData
-        ? Number(state.raiseData.usernameMoney)
-        : Number(data.myMoney || 0) + Number(data.myBet || 0);
       const isBet = moves.bet === 'yes';
-      const minimum = isBet ? 2 : Number(data.topBet || 0) + 2;
-      const max = Math.max(0, totalAvailable);
-      const min = Math.min(minimum, max);
+      const max = moves.maxTo;
+      const min = moves.minTo;
       const range = $('betRange');
       range.min = String(min);
       range.max = String(max);
@@ -778,6 +793,13 @@
       $('betButton').textContent = isBet ? 'Bet' : 'Raise';
       $('betValue').textContent = `$${range.value}`;
     }
+  };
+
+  // Four or more players wrap onto extra rows, which would cover the board.
+  const makeRoomForSeats = () => {
+    const rail = $('playersArea').querySelectorAll('[data-seat-position="rail"]');
+    const extra = rail.length ? rail[rail.length - 1].offsetTop - rail[0].offsetTop : 0;
+    $('gameScreen').style.setProperty('--extra-seat-rows', `${extra}px`);
   };
 
   const renderTable = () => {
@@ -798,7 +820,7 @@
     } else {
       $('tableMessage').textContent = 'Waiting for the host…';
     }
-    $('winnerMessage').textContent = winner ? `Winner${String(winner).includes(',') ? 's' : ''}: ${winner}` : '';
+    $('winnerMessage').textContent = winner ? `Winner${String(winner).includes(',') ? 's' : ''}: ${String(winner).split(',').join(', ')}` : '';
 
     const handState = winner ? 'complete' : data && data.myStatus === 'Their Turn' ? 'acting' : data ? 'playing' : 'waiting';
     $('gameScreen').dataset.handState = handState;
@@ -813,6 +835,7 @@
     $('playersArea').dataset.playerCount = String(players.length);
     const seats = visualSeats(players);
     $('playersArea').innerHTML = seats.map((seat) => playerMarkup(seat.player, seat.position, seat.number)).join('');
+    makeRoomForSeats();
     renderControls();
   };
 
@@ -1047,7 +1070,24 @@
   });
   $('betRange').addEventListener('input', () => { $('betValue').textContent = `$${$('betRange').value}`; });
 
+  // The server gives up a seat when its connection drops, so go back to the
+  // front page with the room code filled in instead of showing a dead table.
+  const loseSeat = () => {
+    const rejoinable = state.mode === 'host' || state.mode === 'join';
+    if (rejoinable) $('roomCodeInput').value = state.roomCode;
+    Object.assign(state, {
+      mode: '', isHost: false, roomCode: '', lobbyPlayers: [], myCards: [], round: null,
+      possibleMoves: null, reveal: null, endHand: null, handRecorded: false, seatLost: false,
+    });
+    ['hostButton', 'joinButton', 'soloButton'].forEach((id) => { $(id).disabled = false; });
+    showScreen('landing');
+    toast(rejoinable
+      ? 'The connection dropped and your seat was given up. Join again with the code.'
+      : 'The connection dropped and that game ended.');
+  };
+
   socket.on('connect', () => {
+    if (state.seatLost) loseSeat();
     $('connectionStatus').textContent = 'Connected. Host a table or join one.';
     $('gameScreen').dataset.connection = 'connected';
   });
@@ -1055,7 +1095,8 @@
   socket.on('disconnect', () => {
     $('connectionStatus').textContent = 'Disconnected. Reconnecting…';
     $('gameScreen').dataset.connection = 'disconnected';
-    if (!$('gameScreen').classList.contains('hidden')) toast('Connection lost. The table may need to be rejoined.');
+    state.seatLost = $('landingScreen').classList.contains('hidden');
+    if (state.seatLost) toast('Connection lost.');
   });
 
   socket.on('connect_error', () => {
@@ -1064,8 +1105,10 @@
 
   socket.on('hostRoom', (data) => {
     if (!data || data.ok === false) {
-      toast(data && data.reason === 'invalid-name' ? 'That name is invalid or too long.' : 'The table could not be created.');
+      toast(data && data.reason === 'invalid-name' ? 'Names can be 1 to 12 characters, without commas.' : 'The table could not be created.');
       $('hostButton').disabled = false;
+      state.mode = '';
+      state.isHost = false;
       return;
     }
     state.roomCode = String(data.code);
@@ -1079,16 +1122,13 @@
     if (!data) {
       toast('Enter a valid name first.');
       $('soloButton').disabled = false;
+      state.mode = '';
       return;
     }
     state.roomCode = String(data.code);
   });
 
-  socket.on('hostRoomUpdate', (data) => {
-    state.lobbyPlayers = data && data.players ? data.players : state.lobbyPlayers;
-    state.hostName = data && data.host ? data.host : state.hostName;
-    renderLobby();
-  });
+  socket.on('hostRoomUpdate', updateLobby);
 
   socket.on('demonAdded', (data) => {
     if (!data || !data.ok) {
@@ -1100,13 +1140,16 @@
   socket.on('joinRoom', (data) => {
     if (!data || data.ok === false) {
       const messages = {
-        'invalid-name': 'That name is invalid or too long.',
+        'invalid-name': 'Names can be 1 to 12 characters, without commas.',
         'name-taken': 'That name is already at this table.',
         'room-not-found': 'That table no longer exists.',
-        'game-started': 'That table has already started.',
+        'game-started': 'A hand is being played. Try again when it ends.',
+        'room-full': 'That table is full.',
         'rate-limited': 'Too many join attempts. Try again in a minute.',
       };
       toast(messages[data && data.reason] || 'The table could not be joined.');
+      state.mode = '';
+      state.roomCode = '';
       $('joinButton').disabled = false;
       return;
     }
@@ -1120,12 +1163,7 @@
     showScreen('lobby');
   });
 
-  socket.on('joinRoomUpdate', (data) => {
-    if (!data) return;
-    state.roomCode = String(data.code || state.roomCode);
-    state.lobbyPlayers = data.players || state.lobbyPlayers;
-    renderLobby();
-  });
+  socket.on('joinRoomUpdate', updateLobby);
 
   socket.on('gameBegin', (data) => {
     if (!data) return toast('That game is no longer available.');
@@ -1137,6 +1175,9 @@
     state.myCards = data.cards || [];
     state.reveal = null;
     state.endHand = null;
+    state.handRecorded = false;
+    // Someone who joined between hands is still looking at the lobby.
+    if ($('gameScreen').classList.contains('hidden')) showScreen('game');
     renderTable();
   });
 
@@ -1147,21 +1188,14 @@
       state.endHand = null;
     }
     state.possibleMoves = null;
-    state.raiseData = null;
     renderTable();
     if (data.roundInProgress && data.myStatus === 'Their Turn') {
       socket.emit('evaluatePossibleMoves', {});
-      socket.emit('raiseModalData', {});
     }
   });
 
   socket.on('displayPossibleMoves', (data) => {
     state.possibleMoves = data;
-    renderControls();
-  });
-
-  socket.on('updateRaiseModal', (data) => {
-    state.raiseData = data;
     renderControls();
   });
 
@@ -1174,7 +1208,6 @@
     state.endHand = null;
     state.possibleMoves = null;
     renderTable();
-    show($('nextHandButton'), true);
   });
 
   socket.on('endHand', (data) => {
@@ -1186,12 +1219,13 @@
     state.reveal = null;
     state.possibleMoves = null;
     renderTable();
-    show($('nextHandButton'), true);
   });
 
   socket.on('playerDisconnected', (data) => {
     if (data && data.player) toast(`${data.player} disconnected.`);
   });
+
+  window.addEventListener('resize', makeRoomForSeats);
 
   const params = new URLSearchParams(window.location.search);
   const roomFromUrl = params.get('room');

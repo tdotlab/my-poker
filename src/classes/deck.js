@@ -1,3 +1,4 @@
+const { randomInt } = require('crypto');
 const Card = require('./card');
 
 // representation of a deck of standard (52) playing cards
@@ -44,7 +45,7 @@ const Deck = function () {
   };
 
   this.dealRandomCard = () => {
-    const index = Math.floor(Math.random() * this.cards.length);
+    const index = randomInt(this.cards.length);
     const value = this.cards[index];
     this.cards.splice(index, 1);
     return value;

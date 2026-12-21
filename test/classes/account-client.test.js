@@ -19,15 +19,6 @@ test('classifies wins, losses, and split pots', () => {
   expect(account.classifyResult('Guest,Demon', 'Guest')).toBe('tie');
 });
 
-test('summarises saved hands without trusting unknown result values', () => {
-  expect(account.summarizeHands([
-    { result: 'win' },
-    { result: 'loss' },
-    { result: 'tie' },
-    { result: 'garbage' },
-  ])).toEqual({ hands: 4, wins: 1, losses: 2, ties: 1 });
-});
-
 test('disabled configuration never constructs a Supabase client', async () => {
   const createClient = jest.fn();
   const manager = account.createManager({
@@ -82,4 +73,45 @@ test('a signed-in hand is written under the authenticated user id', async () => 
     finish_type: 'showdown',
     final_stack: 112,
   });
+});
+
+test('totals are counted by the database, not from the rows it returns', async () => {
+  // Stands in for a player with 1500 hands, on a database that returns 1000 rows at most.
+  const counts = { all: 1500, win: 700, tie: 20 };
+  const from = (table) => {
+    const query = { filter: 'all' };
+    const answer = () => {
+      if (table === 'profiles') return { data: { display_name: 'Ann', tutorial_hands: 3 }, error: null };
+      if (query.head) return { data: null, count: counts[query.filter], error: null };
+      return { data: Array.from({ length: Math.min(query.limit, 1000) }, () => ({ result: 'win' })), error: null };
+    };
+    return Object.assign(query, {
+      select: (_columns, options = {}) => Object.assign(query, { head: options.head }),
+      eq: (column, value) => Object.assign(query, column === 'result' ? { filter: value } : {}),
+      order: () => query,
+      limit: (limit) => Object.assign(query, { limit }),
+      maybeSingle: () => query,
+      then: (resolve) => resolve(answer()),
+    });
+  };
+  const manager = account.createManager({
+    fetchImpl: jest.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ enabled: true, url: 'https://db.test', anonKey: 'anon' }),
+    }),
+    supabaseLibrary: {
+      createClient: () => ({
+        auth: {
+          getSession: async () => ({ data: { session: { user: { id: 'user-123', email: 'player@example.com' } } } }),
+          onAuthStateChange: () => ({ data: { subscription: null } }),
+        },
+        from,
+      }),
+    },
+  });
+
+  await manager.init();
+  const loaded = await manager.loadAccount();
+  expect(loaded.stats).toEqual({ hands: 1500, wins: 700, losses: 780, ties: 20 });
+  expect(loaded.recent).toHaveLength(20);
 });

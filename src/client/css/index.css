@@ -963,7 +963,7 @@ body.account-open { overflow: hidden; }
 
 .game-screen { width: min(100%, 1160px); }
 .game-topline { padding: 0 8px; }
-.table-stage { position: relative; padding-top: 77px; }
+.table-stage { position: relative; padding-top: calc(77px + var(--extra-seat-rows, 0px)); }
 .poker-table {
   min-height: 300px;
   padding: 58px 150px 42px;
@@ -1020,7 +1020,7 @@ body.account-open { overflow: hidden; }
 .player-card[data-seat-position="north"] { top: 0; left: 50%; transform: translateX(-50%); }
 .player-card[data-seat-position="north-west"] { top: 0; left: 3%; }
 .player-card[data-seat-position="north-east"] { top: 0; right: 3%; }
-.player-card[data-seat-position="south"] { top: 345px; left: 50%; width: min(44vw, 390px); transform: translateX(-50%); }
+.player-card[data-seat-position="south"] { top: calc(345px + var(--extra-seat-rows, 0px)); left: 50%; width: min(44vw, 390px); transform: translateX(-50%); }
 .player-card[data-seat-position="rail"] { position: relative; top: 0; width: min(23%, 245px); display: inline-block; margin-right: 7px; vertical-align: top; }
 .player-card::before { inset: auto 0 0; width: auto; height: 3px; border-radius: 0 0 3px 3px; }
 .player-card.active { box-shadow: 0 0 0 2px rgba(224, 184, 118, .24), 0 15px 32px rgba(0, 0, 0, .38); transform: translateX(-50%) translateY(-2px); }
@@ -1031,7 +1031,8 @@ body.account-open { overflow: hidden; }
 .player-name { font-family: var(--display); font-size: 17px; font-weight: 400; }
 .badge-you { color: var(--ink); background: var(--clay-soft); }
 .player-cards { position: absolute; left: 50%; bottom: -29px; min-height: 0; margin: 0; transform: translateX(-50%); }
-.player-card[data-seat-position="south"] .player-cards { top: -61px; bottom: auto; }
+/* Your cards sit inside your seat, clear of the board and the result line. */
+.player-card[data-seat-position="south"] .player-cards { top: 7px; bottom: auto; left: 64%; }
 .player-card.folded .player-cards { filter: grayscale(.8); }
 .bet-line { margin-top: 12px; padding-top: 7px; border-top: 1px solid rgba(242, 239, 230, .11); }
 
@@ -1088,7 +1089,7 @@ body.account-open { overflow: hidden; }
 
 @media (max-width: 899px) {
   .game-screen { padding-bottom: 5px; }
-  .table-stage { padding-top: 80px; }
+  .table-stage { padding-top: calc(80px + var(--extra-seat-rows, 0px)); }
   .poker-table { min-height: 265px; padding: 48px 18px 34px; border-width: 5px; border-radius: 64px; }
   .poker-table::before { inset: 9px; border-radius: 53px; }
   .table-registration { right: 28px; bottom: 20px; left: 28px; }
@@ -1096,10 +1097,9 @@ body.account-open { overflow: hidden; }
   .player-card { width: min(44vw, 260px); min-height: 105px; padding: 11px; }
   .player-card[data-seat-position="north-west"] { left: 0; }
   .player-card[data-seat-position="north-east"] { right: 0; }
-  .player-card[data-seat-position="south"] { top: 300px; width: min(86vw, 370px); }
-  .player-card[data-seat-position="rail"] { width: calc(33.333% - 6px); }
+  .player-card[data-seat-position="south"] { top: calc(300px + var(--extra-seat-rows, 0px)); width: min(86vw, 370px); }
+  .player-card[data-seat-position="rail"] { width: calc(33.333% - 7px); }
   .player-cards { bottom: -24px; }
-  .player-card[data-seat-position="south"] .player-cards { top: -61px; bottom: auto; }
   .controls { position: sticky; bottom: 0; width: calc(100% + 20px); grid-template-columns: 1fr; margin: 83px -10px -30px; padding: 10px 10px calc(10px + env(safe-area-inset-bottom)); }
   .tray-label, .secondary-row { grid-column: 1; }
 }
@@ -1119,7 +1119,7 @@ body.account-open { overflow: hidden; }
   .lobby-ready .button-row { display: grid; grid-template-columns: 1fr; }
 
   .game-topline { padding-inline: 2px; }
-  .table-stage { padding-top: 75px; }
+  .table-stage { padding-top: calc(75px + var(--extra-seat-rows, 0px)); }
   .poker-table { min-height: 235px; padding: 43px 8px 31px; border-radius: 46px; }
   .poker-table::before { border-radius: 37px; }
   .pot-label #potAmount { font-size: 23px; }
@@ -1128,33 +1128,33 @@ body.account-open { overflow: hidden; }
   .table-status { min-width: 235px; }
   .table-registration { right: 23px; bottom: 16px; left: 23px; font-size: 6px; }
 
-  .players-grid { inset-inline: 0; height: 355px; }
+  .players-grid { inset-inline: 0; height: 385px; }
   .player-card { width: calc(50% - 4px); min-height: 100px; padding: 10px; }
   .player-card[data-seat-position="north"] { width: min(75vw, 245px); }
   .player-card[data-seat-position="north-west"] { left: 0; }
   .player-card[data-seat-position="north-east"] { right: 0; }
-  .player-card[data-seat-position="south"] { top: 270px; width: min(96%, 360px); }
-  .player-card[data-seat-position="rail"] { width: calc(33.333% - 5px); padding-inline: 7px; }
+  .player-card[data-seat-position="south"] { top: calc(300px + var(--extra-seat-rows, 0px)); width: min(96%, 360px); }
+  .player-card[data-seat-position="rail"] { width: calc(33.333% - 5px); margin-right: 5px; padding-inline: 7px; }
   .player-card[data-seat-position="rail"] .player-cards { display: none; }
   .player-name { max-width: 96px; overflow: hidden; font-size: 14px; text-overflow: ellipsis; white-space: nowrap; }
   .player-status { max-width: 95px; overflow: hidden; font-size: 9px; text-overflow: ellipsis; white-space: nowrap; }
   .player-stack strong { font-size: 12px; }
   .seat-index { margin-bottom: 5px; }
   .bet-line { margin-top: 7px; padding-top: 5px; font-size: 9px; }
-  .controls { margin-top: 80px; }
+  .controls { margin-top: 110px; }
   .tray-label { display: none; }
 }
 
 @media (max-width: 339px) {
-  .table-stage { padding-top: 70px; }
+  .table-stage { padding-top: calc(70px + var(--extra-seat-rows, 0px)); }
   .poker-table { min-height: 218px; padding-inline: 4px; }
   .playing-card.small { width: 37px; height: 53px; font-size: 11px; }
   .table-status { min-width: 205px; padding-inline: 10px; }
   .player-card { min-height: 94px; padding: 8px; }
-  .player-card[data-seat-position="south"] { top: 250px; }
-  .player-card[data-seat-position="rail"] { width: calc(33.333% - 4px); }
+  .player-card[data-seat-position="south"] { top: calc(292px + var(--extra-seat-rows, 0px)); }
+  .player-card[data-seat-position="rail"] { width: calc(33.333% - 5px); }
   .player-card[data-seat-position="rail"] .player-status { display: none; }
   .player-cards .playing-card { width: 42px; height: 59px; }
-  .controls { margin-top: 77px; }
+  .controls { margin-top: 119px; }
   .action-button { min-height: 44px; padding-inline: 8px; }
 }

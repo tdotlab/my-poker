@@ -60,8 +60,8 @@ test('solo Demon stays local even when remote AI is configured', () => {
 
     game.startGame();
     clearTimeout(bot.socket.timer);
-    game.call(bot.socket);
-    game.check(human.socket);
+    game.call(human.socket);
+    game.check(bot.socket);
     clearTimeout(bot.socket.timer);
 
     bot.socket.decide();
@@ -88,7 +88,7 @@ test('solo Demon applies a legal low-thinking AI decision', async () => {
   global.fetch = jest.fn().mockResolvedValue({
     ok: true,
     json: async () => ({
-      model: 'deepseek-v4-flash',
+      model: 'deepseek-flash',
       choices: [{ message: { content: '{"action":"check","amount":null,"intent":"pot control"}' } }],
       usage: { prompt_tokens: 100, completion_tokens: 20 },
     }),
@@ -101,8 +101,8 @@ test('solo Demon applies a legal low-thinking AI decision', async () => {
 
     game.startGame();
     clearTimeout(bot.socket.timer);
-    expect(game.call(bot.socket)).toBe(true);
-    expect(game.check(human.socket)).toBe(true);
+    expect(game.call(human.socket)).toBe(true);
+    expect(game.check(bot.socket)).toBe(true);
     clearTimeout(bot.socket.timer);
 
     await bot.socket.decideWithAI();
@@ -148,8 +148,8 @@ test('a late AI reply cannot act after its hand has ended', async () => {
 
     game.startGame();
     clearTimeout(bot.socket.timer);
-    game.call(bot.socket);
-    game.check(human.socket);
+    game.call(human.socket);
+    game.check(bot.socket);
     clearTimeout(bot.socket.timer);
 
     const pendingDecision = bot.socket.decideWithAI();
@@ -159,7 +159,7 @@ test('a late AI reply cannot act after its hand has ended', async () => {
     await pendingDecision;
 
     expect(game.roundInProgress).toBe(false);
-    expect(game.actionHistory.filter((entry) => entry.player === 'Demon' && entry.action === 'check')).toHaveLength(0);
+    expect(game.actionHistory.filter((entry) => entry.street === 'Flop' && entry.action === 'check')).toHaveLength(0);
   } finally {
     if (originalKey === undefined) delete process.env.DEEPSEEK_API_KEY;
     else process.env.DEEPSEEK_API_KEY = originalKey;

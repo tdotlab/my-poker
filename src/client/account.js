@@ -25,17 +25,6 @@
     return winners.length > 1 ? 'tie' : 'win';
   };
 
-  const summarizeHands = (hands) => {
-    const list = Array.isArray(hands) ? hands : [];
-    return list.reduce((stats, hand) => {
-      stats.hands += 1;
-      if (hand && hand.result === 'win') stats.wins += 1;
-      else if (hand && hand.result === 'tie') stats.ties += 1;
-      else stats.losses += 1;
-      return stats;
-    }, { hands: 0, wins: 0, losses: 0, ties: 0 });
-  };
-
   const cleanDisplayName = (value) => String(value || '').trim().slice(0, 12);
 
   const createManager = (options = {}) => {
@@ -171,19 +160,28 @@
         .from('poker_hands')
         .select('result, mode, opponent, finish_type, final_stack, played_at')
         .order('played_at', { ascending: false })
-        .limit(5000);
-      const [profileResult, handsResult] = await Promise.all([profileRequest, handsRequest]);
-      if (profileResult.error) throw profileResult.error;
-      if (handsResult.error) throw handsResult.error;
-      const hands = handsResult.data || [];
+        .limit(20);
+      // Supabase returns at most 1000 rows, so totals have to be counted there.
+      const countHands = () => client.from('poker_hands').select('id', { count: 'exact', head: true });
+      const results = await Promise.all([
+        profileRequest,
+        handsRequest,
+        countHands(),
+        countHands().eq('result', 'win'),
+        countHands().eq('result', 'tie'),
+      ]);
+      const failed = results.find((result) => result.error);
+      if (failed) throw failed.error;
+      const [profileResult, handsResult] = results;
+      const [hands, wins, ties] = results.slice(2).map((result) => result.count || 0);
       return {
         email: session.user.email || '',
         displayName: profileResult.data && profileResult.data.display_name
           ? profileResult.data.display_name
           : '',
         tutorialHands: Number(profileResult.data && profileResult.data.tutorial_hands) || 0,
-        stats: summarizeHands(hands),
-        recent: hands.slice(0, 20),
+        stats: { hands, wins, losses: hands - wins - ties, ties },
+        recent: handsResult.data || [],
       };
     };
 
@@ -212,6 +210,5 @@
     createManager,
     normalizeConfig,
     splitWinners,
-    summarizeHands,
   };
 });
