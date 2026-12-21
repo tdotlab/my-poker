@@ -88,7 +88,7 @@ test('solo Demon applies a legal low-thinking AI decision', async () => {
   global.fetch = jest.fn().mockResolvedValue({
     ok: true,
     json: async () => ({
-      model: 'deepseek-v4-flash',
+      model: 'deepseek-flash',
       choices: [{ message: { content: '{"action":"check","amount":null,"intent":"pot control"}' } }],
       usage: { prompt_tokens: 100, completion_tokens: 20 },
     }),
